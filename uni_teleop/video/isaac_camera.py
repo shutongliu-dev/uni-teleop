@@ -36,7 +36,9 @@ _WORKROOM_OPERATOR_POSES = {
     ('card_room', 'task0'): ([.48, -1.15, 1.85], [.48, -.18, .80]),
     ('laboratory', 'sample_sorting'): ([.70, 1.15, 1.48], [.62, .48, .94]),
     ('laboratory', 'vial_racking'): ([.70, 1.15, 1.48], [.65, .48, .94]),
-    ('laboratory', 'cap_placement'): ([.70, 1.05, 1.40], [.65, .53, .94]),
+    # Keep the initial hand and bottle in the same near-table frame.  The arm
+    # is hidden from the operator preview only; recording cameras retain it.
+    ('laboratory', 'cap_placement'): ([.70, 1.16, 1.52], [.65, .58, 1.08]),
     ('study', 'book_retrieval'): ([-.25, -1.65, 2.00], [-.30, .05, .98]),
     ('study', 'book_shelving'): ([-.25, -1.65, 2.00], [-.30, .05, .98]),
 }
@@ -49,9 +51,13 @@ _WORKROOM_OPERATOR_FAMILY_POSES = {
 def operator_workspace_pose(scene):
     """Explicit workbench preview profile; never modify frozen scene cameras."""
     variant = scene.get('teleop_scene_variant', {})
-    if variant.get('version') != 'teleop_workbench_v1':
+    runtime_task = scene.get('teleop_operator_task', {})
+    if variant.get('version') == 'teleop_workbench_v1':
+        family, task = variant.get('family'), variant.get('task')
+    elif runtime_task:
+        family, task = runtime_task.get('family'), runtime_task.get('task')
+    else:
         return None
-    family, task = variant.get('family'), variant.get('task')
     pose = _WORKROOM_OPERATOR_POSES.get((family, task))
     if pose is None:
         pose = _WORKROOM_OPERATOR_FAMILY_POSES.get(family)

@@ -46,6 +46,8 @@ class PicoManusRetargeter:
             calibration_id=calibration_id, finger_speed=finger_speed, hand_only=True,
             optimizer_metadata=optimizer_metadata, **kwargs)
         self.session_active = False
+        if self.arm.controller_clutch == 'keyboard':
+            self.input_hint = 'Space: start/pause arm following; no grip required. MANUS: fingers; F6/F7: record/save.'
         self.status, self.diagnostics = 'Paused', {}
         self.input_mapping = dict(self.hand.input_mapping, space='pico_wrist_manus_fingers',
                                   arm_source='pico', leader_enabled=False, pico_mode=self.arm.mode)
@@ -109,5 +111,5 @@ class PicoManusRetargeter:
         targets.update({n:fingers[n] for n in self.hand.model.hand.names})
         self.diagnostics = dict(self.arm.diagnostics)
         self.diagnostics.update(self.hand.diagnostics)
-        self.status = 'PICO: '+self.arm.status+'; MANUS: '+self.hand.status
+        self.status = 'PICO: '+self.arm.status+'; MANUS: '+self.hand.status.replace('; arm held (hand-only)', '')
         return targets

@@ -478,5 +478,30 @@
       "20"
     ],
     "status": "device-verification-required"
+  },
+  "isaac-pico-manus-bimanual": {
+    "backend": "isaac",
+    "arm": "pico-controller",
+    "hand": "manus",
+    "robot": "dual-franka-sharpa",
+    "description": "左右 PICO + 左右 MANUS → 双 Franka / SHARPA；保留场景物理配置",
+    "components": [
+      "isaac",
+      "pico-native",
+      "manus",
+      "manus-left"
+    ],
+    "entry": "pico",
+    "args": [
+      "--arm-source",
+      "pico",
+      "--mode",
+      "controllers",
+      "--controller-clutch",
+      "keyboard",
+      "--dual-wrist-cameras"
+    ],
+    "status": "device-verification-required",
+    "scene_physics": true
   }
 }

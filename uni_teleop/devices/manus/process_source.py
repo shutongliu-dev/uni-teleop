@@ -21,6 +21,7 @@ class ManusSourceConfig:
     max_line_bytes: int = 2 * 1024 * 1024
     native_reader: Path | None = None
     calibration_file: Path | None = None
+    additional_glove_ids: tuple[int, ...] = ()
 
 class ManusProcessSource:
     def __init__(self, config: ManusSourceConfig):
@@ -30,6 +31,11 @@ class ManusProcessSource:
             raise ValueError("glove_id must be uint32")
         if not config.calibration_id:
             raise ValueError("calibration_id is required")
+        self.glove_ids = {config.glove_id, *config.additional_glove_ids}
+        if any(not 0 <= value <= 0xFFFFFFFF for value in self.glove_ids):
+            raise ValueError('glove IDs must be uint32')
+        if config.native_reader and config.additional_glove_ids:
+            raise ValueError('Multiple gloves require the shared Python SDK reader')
         self.config = config
         self.process = None
         self._thread = None
@@ -37,6 +43,7 @@ class ManusProcessSource:
         self._stop = threading.Event()
         self._frames = queue.Queue(maxsize=8)
         self.latest = None
+        self.latest_by_id = {}
         self.error = None
         self.received = 0
         self.dropped = 0
@@ -57,6 +64,8 @@ class ManusProcessSource:
             "--duration", str(self.config.duration_s),
             "--parent-pid", str(os.getpid()),
         ]
+        for glove_id in self.config.additional_glove_ids:
+            command.extend(['--additional-glove-id', str(glove_id)])
         if self.config.native_reader is not None:
             if self.config.calibration_file is None:
                 raise ValueError('Native MANUS reader requires an explicit .mcal file')
@@ -81,9 +90,12 @@ class ManusProcessSource:
                     packet = json.loads(line)
                     if packet.get("protocol") != "manus_acquisition_v1":
                         continue
-                    if packet.get("device", {}).get("device_id") != str(self.config.glove_id):
+                    device_id = packet.get("device", {}).get("device_id")
+                    if device_id not in {str(value) for value in self.glove_ids}:
                         continue
-                    self.latest = packet
+                    self.latest_by_id[device_id] = packet
+                    if device_id == str(self.config.glove_id):
+                        self.latest = packet
                     self.received += 1
                     try: self._frames.put_nowait(packet)
                     except queue.Full:
@@ -99,10 +111,20 @@ class ManusProcessSource:
         try: return self._frames.get_nowait()
         except queue.Empty: return None
 
+    def for_glove(self, glove_id):
+        """A non-owning per-glove view; one SDK process owns the USB receiver."""
+        if glove_id not in self.glove_ids:
+            raise ValueError('Glove not selected in this SDK process')
+        return ManusGloveView(self, str(glove_id))
+
     def health(self):
-        return {"running": self.process is not None and self.process.poll() is None,
+        exit_code = self.process.poll() if self.process is not None else None
+        if self.process is not None and exit_code is not None and not self._stop.is_set():
+            self.error = self.error or f'MANUS producer exited with code {exit_code}'
+        return {"running": self.process is not None and exit_code is None,
                 "received": self.received, "dropped": self.dropped,
                 "latest": self.latest is not None, "error": self.error,
+                "exit_code": exit_code,
                 "latest_age_s": (time.monotonic_ns()-self.latest["capture_time_ns"])/1e9 if self.latest else None}
 
     def close(self):
@@ -117,3 +139,18 @@ class ManusProcessSource:
 
     def __enter__(self): self.start(); return self
     def __exit__(self, *_): self.close()
+
+
+class ManusGloveView:
+    def __init__(self, source, device_id):
+        self.source, self.device_id = source, device_id
+
+    @property
+    def latest(self):
+        return self.source.latest_by_id.get(self.device_id)
+
+    def health(self):
+        packet = self.latest
+        return dict(self.source.health(), device_id=self.device_id,
+                    latest=packet is not None,
+                    latest_age_s=(time.monotonic_ns()-packet['capture_time_ns'])/1e9 if packet else None)

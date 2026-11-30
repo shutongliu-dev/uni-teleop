@@ -196,7 +196,7 @@ class OperatorViewTests(unittest.TestCase):
 
 
     def test_operator_main_is_forward_of_base_without_crossing_workspace(self):
-        from uni_teleop.video.isaac_camera import operator_rear_pose
+        from uni_teleop.video.isaac_camera import operator_rear_pose, operator_workspace_pose
         for distance in (.2, 1., 2.):
             scene = {'robot': {'base_position_m': [0., 0., .78]},
                      'table': {'position_m': [distance, 0., .8], 'half_extents_m': [.5, .5, .02]}}
@@ -206,3 +206,16 @@ class OperatorViewTests(unittest.TestCase):
             self.assertLess(eye[0], target[0])
             self.assertGreater(eye[2], target[2])
             self.assertEqual(scene, before)
+
+    def test_runtime_cap_placement_uses_hand_visible_workspace_pose(self):
+        from uni_teleop.video.isaac_camera import operator_workspace_pose
+        scene = {
+            'robot': {'base_position_m': [.70, 1.2875, .78]},
+            'table': {'position_m': [.65, .0, .875], 'half_extents_m': [1.0, 1.0, .025]},
+            'teleop_operator_task': {'family': 'laboratory', 'task': 'cap_placement'},
+        }
+        pose = operator_workspace_pose(scene)
+        self.assertIsNotNone(pose)
+        eye, target = pose
+        np.testing.assert_allclose(eye, [.70, 1.16, 1.52])
+        np.testing.assert_allclose(target, [.65, .58, 1.08])

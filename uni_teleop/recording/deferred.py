@@ -4,6 +4,7 @@ from collections import deque
 import json
 import hashlib
 from pathlib import Path
+import shutil
 import numpy as np
 
 
@@ -55,6 +56,7 @@ class EpisodeArchives:
         self.directory = None
         self.count = 0
         self.episodes = []
+        self.trajectory = None
 
     def append(self, arrays, metadata):
         terminal = metadata.get('action') is None
@@ -62,11 +64,12 @@ class EpisodeArchives:
             if terminal:
                 return  # Do not create empty episodes while paused or on repeated resets.
             import shutil
-            self.directory = self.output/'episodes'/f'{metadata["episode"]:06d}'
+            self.directory = self.output/'episodes'/f'{metadata.get("recording_id", metadata["episode"]):06d}'
             self.directory.mkdir(parents=True, exist_ok=False)
             for name in ('scene.json', 'initial_state.json'):
                 shutil.copy2(self.output/name, self.directory/name)
             self.active = StateArchive(self.directory, self.manifest)
+            self.trajectory = None
             self._receipt('recording')
         self.active.append(arrays, metadata)
         self.count += 1
@@ -77,14 +80,32 @@ class EpisodeArchives:
         report = {'settings': self.settings, 'deferred_recording': {
             'status': status, 'frames': self.active.count,
             'schema': self.manifest['schema'], 'cameras': self.manifest['cameras']}}
+        if self.trajectory is not None:
+            report['trajectory'] = self.trajectory
         (self.directory/'session.json').write_text(json.dumps(report, indent=2))
 
     def close(self):
         if self.active is None:
             return
         self.active.close()
+        if 'robot_control' in self.manifest:
+            from .trajectory import export_trajectory
+            self.trajectory = export_trajectory(self.directory)
         self._receipt('saved')
         self.episodes.append({'path': str(self.directory.relative_to(self.output)),
                               'frames': self.active.count})
         (self.output/'episodes.json').write_text(json.dumps(self.episodes, indent=2))
         self.active = None
+
+    def discard(self):
+        """Discard the active demonstration without sealing or publishing it."""
+        if self.active is None:
+            return False
+        self.active.close()
+        directory = self.directory
+        self.active = None
+        self.directory = None
+        self.trajectory = None
+        if directory is not None:
+            shutil.rmtree(directory, ignore_errors=True)
+        return True

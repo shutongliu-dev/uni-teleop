@@ -140,6 +140,24 @@ def add_bundle(stage, spec, *, physics_scene_path):
     if not np.allclose(np.asarray(cache.GetLocalToWorldTransform(destination)), np.eye(4), atol=1e-10):
         raise ValueError('Native task bundle root must preserve the world frame')
     bodies = dict(spec.get('rigid_bodies', {}))
+    disabled = spec.get('practice_disabled_rigid_bodies', [])
+    if disabled:
+        # Runtime-only practice override.  The source USD remains unchanged;
+        # selected dynamic prims are deactivated in the composed stage before
+        # the native rigid-body inventory is checked.  The caller must disable
+        # task scoring because the frozen observer still describes the full
+        # released task.
+        if (not isinstance(disabled, list) or len(set(disabled)) != len(disabled)
+                or any(name not in bodies for name in disabled)):
+            raise ValueError('Invalid practice-disabled native task bodies')
+        from pxr import UsdPhysics
+        for name in disabled:
+            prim = stage.GetPrimAtPath(bodies[name])
+            if (not prim or not prim.HasAPI(UsdPhysics.RigidBodyAPI)
+                    or UsdPhysics.RigidBodyAPI(prim).GetRigidBodyEnabledAttr().Get() is False):
+                raise ValueError('Practice-disabled body is not an enabled dynamic rigid body: ' + name)
+            prim.SetActive(False)
+        bodies = {name: path for name, path in bodies.items() if name not in set(disabled)}
     if not bodies or len(set(bodies.values())) != len(bodies):
         raise ValueError('Native task rigid bodies need distinct declared identifiers')
     actual = {str(p.GetPath()) for p in Usd.PrimRange(destination)
@@ -294,6 +312,7 @@ def add_bundle(stage, spec, *, physics_scene_path):
                if sampling is not None else {}),
             'particle_sets': particles, 'volume_bodies': volumes, 'fixtures': ({'native_bundle_fixed': {'collision_paths': fixed}} if fixed else {}),
             'usd_path': str(source), 'usd_sha256': spec['usd_sha256'],
+            **({'practice_disabled_rigid_bodies': list(disabled)} if disabled else {}),
             **({'elastic_composites': composites} if composites else {})}
 
 

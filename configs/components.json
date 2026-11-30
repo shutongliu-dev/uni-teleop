@@ -291,5 +291,14 @@
         "executable"
       ]
     ]
+  },
+  "manus-left": {
+    "settings": [
+      "MANUS_LEFT_GLOVE_ID"
+    ],
+    "args": [
+      "--manus-left-glove-id",
+      "${MANUS_LEFT_GLOVE_ID}"
+    ]
   }
 }

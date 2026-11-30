@@ -1,5 +1,6 @@
 """Reset-time cloth rigid transforms and actual local material parameters."""
 from copy import deepcopy
+from fractions import Fraction
 import math
 
 import numpy as np
@@ -36,7 +37,12 @@ def make_plan(task_id, configuration_id, seed, metadata, *, attempt=0):
         raise ValueError('Parameterized cloth yaw cannot fit the original support rectangle; reject this attempt')
     requested = np.asarray(parameters['layout']['translation_xy_m'], dtype=np.float64)
     applied = np.clip(requested, lower, upper) if seed else np.zeros(2)
-    if seed and np.linalg.norm(applied) < .04:
+    # Match the published binary64 dot product: round x*x first, then
+    # round y*y + x_squared once, independently of the host BLAS kernel.
+    x, y = map(float, applied)
+    squared_length = Fraction(x * x) + Fraction(y) ** 2
+    translation_norm = math.sqrt(float(squared_length))
+    if seed and translation_norm < .04:
         raise ValueError('Support projection leaves less than 4 cm actual translation; reject this attempt')
     return {'schema': 'laundry_seed_plan.v1', 'generator_version': PARAMETERIZED_VERSION,
         'task_id': task_id, 'configuration_id': configuration_id, 'seed': seed, 'attempt': attempt,
@@ -50,7 +56,7 @@ def make_plan(task_id, configuration_id, seed, metadata, *, attempt=0):
             'requested_translation_xy_m': requested.tolist(), 'applied_translation_xy_m': applied.tolist(),
             'support_projection_applied': not np.array_equal(requested, applied),
             'minimum_noncanonical_translation_m': .04,
-            'actual_translation_norm_m': float(np.linalg.norm(applied)),
+            'actual_translation_norm_m': translation_norm,
             'translation_interval_m': [lower.tolist(), upper.tolist()],
             'robot_dependent_sampling': False}}
 

@@ -54,6 +54,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('session', type=Path)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--no-video', action='store_true', help='Render lossless PNGs only')
     args = parser.parse_args()
     from bench.simulation.isaacsim_backend.env import FR3DexterousIsaacEnv
     scene = json.loads((args.session/'scene.json').read_text())
@@ -63,7 +64,13 @@ def main():
         report = json.loads((args.session/'session.json').read_text())
         env.reset(seed=report.get('settings', {}).get('seed', 0), initial_state=initial)
         env.prepare_cameras()
-        print(render_archive(env, args.session, args.output), flush=True)
+        result = render_archive(env, args.session, args.output)
+        if not args.no_video:
+            from uni_teleop.recording.video_export import encode_videos
+            manifest = json.loads((args.session/'replay/manifest.json').read_text())
+            result['videos'] = encode_videos(args.output or args.session/'replay_images',
+                                             control_dt_s=manifest['control_dt_s'])
+        print(result, flush=True)
     finally:
         env.close()
 

@@ -44,8 +44,9 @@ def load_profile(name):
     elif recipe["backend"] == "isaac":
         profile["command"] = ["${DEXBENCH_PYTHON}", "-B", "-m", "uni_teleop.runtime.isaac",
                               "--source", recipe["entry"], "--"]
-        arguments[:0] = ["--workbench-only", "--physics-profile", "cpu_rigid_v1",
-                         "--no-task-scoring", "--practice-contact-warnings", "--profile"]
+        if not recipe.get('scene_physics', False):
+            arguments[:0] = ["--workbench-only", "--physics-profile", "cpu_rigid_v1",
+                             "--no-task-scoring", "--practice-contact-warnings", "--profile"]
         if recipe.get("arm") == "pico-controller" and recipe.get("hand") == "manus":
             profile["env"]["PICO_TELEOP_ENTRYPOINT"] = "scripts.teleop.master_slave_isaac"
     elif recipe.get('runtime') == 'franka':

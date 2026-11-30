@@ -14,6 +14,8 @@ def parser():
                         help='Load the versioned task workbench without unrelated room scenery')
     result.add_argument('--no-task-scoring', action='store_true',
                         help='Unscored rigid practice; keep physical contact safety checks')
+    result.add_argument('--produce-near-practice', action='store_true',
+                        help='Kitchen produce practice: remove the far tomato/carrot row and keep four reachable items; requires --no-task-scoring')
     result.add_argument('--hide-task-displays', action='store_true',
                         help='Hide task-driven displays for unscored practice without task observation')
     result.add_argument('--keep-task-observer', action='store_true',
@@ -34,6 +36,8 @@ def parser():
     result.add_argument('--pedal-device', type=Path, help='Explicit Linux evdev pedal path; Isaac PICO controllers only')
     result.add_argument('--pedal-key', type=int, default=61, help='Pedal Linux key code (default: F3=61)')
     result.add_argument('--scale', type=float, default=1.)
+    result.add_argument('--controller-clutch', choices=('grip', 'keyboard'), default='grip',
+                        help='Controller motion clutch: hold grip, or use Space Start/Pause without holding grip')
     result.add_argument('--control-point', choices=('wrist', 'pinch'), default='wrist',
                         help='Controller rotation pivot: wrist or fixed pinch-prepose center')
     result.add_argument('--lock-orientation', action='store_true',
@@ -51,6 +55,8 @@ def parser():
                         help='Headset detail panels; requires --operator-view rear')
     result.add_argument('--side-view', action='store_true', help='Fixed side overview for comparing leader and simulated arm posture')
     result.add_argument('--inset-camera', default='wrist', help='Mono picture-in-picture camera; use none to disable')
+    result.add_argument('--dual-wrist-cameras', action='store_true',
+                        help='Dual-arm Isaac view: publish left_wrist and right_wrist detail panels together')
     result.add_argument('--rear-camera', action='store_true', help='Additional fixed desktop view from behind the arm toward the workbench')
     result.add_argument('--head-tracked', action='store_true', help='Move a world-camera view with the headset; incompatible with wrist cameras')
     result.add_argument('--width', type=int, default=640)

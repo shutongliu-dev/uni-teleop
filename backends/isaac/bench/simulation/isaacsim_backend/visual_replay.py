@@ -33,7 +33,12 @@ def manifest(env, cameras):
     return {'schema': 'rigid_visual_replay.v1', 'solver_checkpoint': False,
             'joint_names': list(env.joint_names), 'object_names': list(env.object_names),
             'cameras': records, 'action_alignment': 'state_before_action',
-            'quaternion_order': 'xyzw', 'physics_dt_s': env.dt, 'control_dt_s': env.control_dt}
+            'quaternion_order': 'xyzw', 'physics_dt_s': env.dt, 'control_dt_s': env.control_dt,
+            'robot_control': {'action_spec': env.action_spec(),
+                'robot_configuration': env.scene_spec['robot'], 'robot_asset': env.robot_source,
+                'simulation_drive_stiffness': dict(zip(env.joint_names, _np(env._robot_view.get_dof_stiffnesses())[0].tolist())),
+                'simulation_drive_damping': dict(zip(env.joint_names, _np(env._robot_view.get_dof_dampings())[0].tolist())),
+                'simulation_drive_max_force': dict(zip(env.joint_names, _np(env._robot_view.get_dof_max_forces())[0].tolist()))}}
 
 
 def capture(env, cameras):

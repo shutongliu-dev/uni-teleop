@@ -41,12 +41,15 @@ def main():
     cli.add_argument('--manus-python', type=Path)
     cli.add_argument('--manus-sdk-version', choices=['3.2.0', '3.2.1'], default='3.2.1')
     cli.add_argument('--manus-glove-id', type=int)
+    cli.add_argument('--manus-left-glove-id', type=int, help='Enable dual PICO+MANUS with this calibrated left glove')
     cli.add_argument('--manus-calibration', type=Path)
     cli.add_argument('--manus-finger-speed', type=float, default=4.,
                      help='Finger target rad/s in simulation time, bounded by original URDF speeds')
     cli.add_argument('--capture-reference-on-start',action='store_true',
                      help='One-time operator-matched zero capture on first GUI Start; requires feedback off')
     args = cli.parse_args()
+    if args.manus_left_glove_id is not None and (args.backend != 'isaac' or args.arm_source != 'pico'):
+        cli.error('Dual MANUS currently requires Isaac and PICO controllers')
     if args.backend == 'mujoco':
         if not args.sandbox:
             cli.error('MuJoCo Franka requires --sandbox; released tasks remain Isaac-only')
@@ -117,6 +120,10 @@ def main():
             **({'gravity_calibration':gravity_calibration} if gravity else {}))
     feedback=receiver if args.leader_feedback else None
     calibration_output=args.output.parent if args.output else None
+    if args.manus_left_glove_id is not None:
+        from uni_teleop.runtime.bimanual_manus import run_bimanual
+        run_bimanual(args, run, receiver)
+        return
     if args.manus_sdk_python or args.manus_native_reader:
         from uni_teleop.devices.manus.process_source import ManusProcessSource, ManusSourceConfig
         from uni_teleop.mapping.factr_manus import CombinedReceiver, ManusJointRetargeter

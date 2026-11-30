@@ -16,6 +16,20 @@ Isaac 可追加 `--operator-view rear`：头显使用机器人后上方偏肩侧
 
 ## FACTR support
 
+## 双手 PICO + MANUS
+
+叠衣服等双臂任务使用 `isaac-pico-manus-bimanual` recipe：左、右 PICO
+手柄分别控制两台 Franka 的腕部，左、右 MANUS 手套分别控制对应的
+SHARPA 手指。两只手套共用一个 SDK 采集进程，再按设备 ID 分流给两套
+SHARPA V4 优化器；一只手短时断流时只保持该侧手指，另一侧继续运行。
+
+双手入口要求同时提供右手 `--manus-glove-id` 和左手
+`--manus-left-glove-id`，并在同一个 MANUS 校准文件中存在左右两份已完成
+的校准。双手 recipe 固定使用 `--controller-clutch keyboard`：空格切换
+开始/暂停，不需要持续按 Grip；暂停后重新开始会从当前两只手柄位置重新
+建立腕部参考。当前双手链路已通过合成 PICO/MANUS 数据测试，真实手套连接
+仍需在硬件接好后现场确认。
+
 默认关闭实体电机输出。需要重力托举时，在会话 `arguments` 中显式配置：
 
 ```json
@@ -28,6 +42,20 @@ Isaac 用“开启 / 恢复托举”按钮；MuJoCo 先空格开始，再按 F �
 ## Diagnose the channel
 
 ### PICO 脚踏离合
+
+没有踏板时，选择不含 `pedal` 的 PICO recipe，使用仿真窗口的 **空格** 或
+**Start / Pause** 按钮。首次开始建立视角标定；后续按一次暂停、再按一次继续，
+使用与踏板相同的离合逻辑：保留视角坐标与当前位置，重新锚定手柄，握住 Grip
+也不会跳回。键盘操作需要仿真窗口获得焦点；按住空格不会反复切换。
+`C` 用于单独重做视角标定，`R` 仍是重置场景。
+
+若希望完全不按住 Grip，追加 `--controller-clutch keyboard`。
+此时空格开始后直接跟随手柄，Grip 松开不再暂停或清除参考；收回手柄前先按空格暂停，
+调整后再次空格继续，第一帧重新锚定当前位置。输入断流时保持目标、停止物理推进；
+新鲜有效的手柄数据恢复后自动重新锚定，首帧不移动，不必反复按空格。
+显式空格暂停、重置、模式切换、失去应用焦点仍保持暂停，需要手动开始。
+不会执行超过 150 ms 的旧数据。`--controller-clutch grip` 保留原有按住侧握键的方式。
+两种模式均不影响 MANUS 手指、视频连接及 F6/F7 示范采集。
 
 `isaac-pico-controllers-pedal` 使用本机配置的 `PEDAL_EVENT` evdev 路径，默认识别 F3（Linux key code 61）。运行时独占这一个踏板输入，不依赖桌面窗口焦点。普通手柄 recipe 不打开踏板。
 
@@ -61,11 +89,15 @@ PICO SDK 使用单帧缓冲，接收线程持续更新最新帧。每轮在渲�
 
 ### 低分辨率头显预览与离线补渲染
 
+Franka＋SHARPA 同时采集可重放关节轨迹与视频，见
+[示范采集与机器人轨迹格式](demonstration-recording.md)。**F6 开始采集，F7 结束保存**；空格独立控制遥操。保存后会导出
+`trajectory.npz`、`trajectory.json` 和 `actions.jsonl`；离线渲染命令默认另生成 MP4。
+
 预配置 recipe 为 `isaac-pico-controllers-pedal-deferred`。Isaac 后上方视角可用 `--deferred-recording --preview-scale 0.75 --video-fps 20`。原 `--width 640 --height 480` 仍是采集双目的分辨率，头显独立相机降为 480×360；桌面特写随预览缩放。采集期间只渲染头显相机；每个控制步保存原采集相机的位姿和内参、机器人根位姿/关节状态、全部已注册刚体状态、固定支撑状态，以及后续动作、episode 编号、主机时间和仿真时间。状态异步写盘，队列满时等待写盘，不静默丢帧。
 
 `replay/manifest.json` 保存相机与实体清单、时间约定和冻结场景文件哈希；`replay/*.npz` 保存数值状态，`replay/frames.jsonl` 将状态与后续动作对应。终态记录的 action 为 null，不能作为常规动作训练样本。按 40 ms 控制周期，每个 episode 的动作状态按 25 Hz 仿真时间采样；现实时间更新频率仍取决于实际运行速度。该模式不使用 `--record-fps` 丢弃状态采样。
 
-采集与重渲染独立：点击 **Save episode / Next** 或在桌面窗口按 **F8**，封存当前片段、重置场景并暂停。点 Start 或踩踏板开始下一条；不退出仿真，不运行离线渲染。Reset scene / R 同样封存当前片段。没有动作的空片段不落盘；退出采集只保存状态，不自动重渲染。封存会等待剩余状态写盘，因此有少量磁盘等待，但没有逐帧渲染等待。
+采集与重渲染独立：先用 Start／空格／踏板遥操练习，**F6 / Record**开始一条，**F7 / Stop / Save**封存本条而不暂停遥操、不重置场景。可直接再次 F6 采新条。**F8 / Save / Reset scene**或 Reset scene / R 保存正在采集的片段、重置并暂停；**F9 / Discard / Reset**丢弃当前正在采集的片段、重置并暂停，不生成 episode、不进入 `episodes.json`。重置后仍须 F6 开始新采集。没有动作的空片段不落盘；退出保存正在采集的状态，不自动重渲染。封存会等待剩余状态写盘，因此有少量磁盘等待，但没有逐帧渲染等待。
 
 每条片段位于 `SESSION/episodes/000000/`、`000001/` 等目录，包含独立的 `scene.json`、`initial_state.json`、`session.json` 和 `replay/`。`SESSION/episodes.json` 列出已封存片段。对一条片段使用已配置的 Isaac Python 运行 `-m scripts.teleop.render_recording SESSION/episodes/000000 --output NEW_DIRECTORY`，生成原双目、原腕部小窗及左眼合成图（无损 PNG）。输出目录必须不存在；省略 `--output` 则写到该片段的 `replay_images/`。旧版单一 `SESSION/replay/` 记录仍可直接传入 SESSION 渲染。
 

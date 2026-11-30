@@ -2,7 +2,7 @@
 
 <p align="center"><strong>One place for simulation teleoperation.</strong><br>FACTR · PICO · MANUS → robot mappings → Isaac Sim / MuJoCo</p>
 
-<p align="center"><a href="#quick-start">Quick start</a> · <a href="#choose-your-setup">Supported setups</a> · <a href="docs/setup.md">Installation</a> · <a href="docs/operation.md">Operator guide</a> · <a href="docs/integration.md">Architecture</a></p>
+<p align="center"><a href="#quick-start">Quick start</a> · <a href="#choose-your-setup">Supported setups</a> · <a href="#recording">Recording</a> · <a href="docs/setup.md">Installation</a> · <a href="docs/operation.md">Operator guide</a> · <a href="docs/integration.md">Architecture</a></p>
 
 uni-teleop 把**设备采集、机器人映射、仿真后端**分开。同一份 FACTR 标定、PICO 输入协议和 MANUS 手指映射可以用于两个仿真器；使用者选择设备组合，而不必先理解两个原始项目的目录。
 
@@ -20,11 +20,12 @@ uni-teleop 把**设备采集、机器人映射、仿真后端**分开。同一�
 | PICO 手柄 | 腕部位姿＋扳机开合 | `isaac-pico-controllers` | `mujoco-pico-controllers` |
 | PICO 裸手 | 腕部位姿＋手指 | `isaac-pico-hands` | `mujoco-pico-hands` |
 | PICO 手柄＋MANUS | 腕部位姿＋独立手指 | `isaac-pico-manus` | `mujoco-pico-manus` |
+| PICO 双手柄＋双 MANUS | 双腕部位姿＋双手独立手指 | `isaac-pico-manus-bimanual` | — |
 | PICO 手柄＋MANUS，无机械臂 | 独立右 SHARPA 的位置、朝向、手指 | `isaac-pico-manus-sharpa-hand` | `mujoco-pico-manus-sharpa-hand` |
 | MANUS 单独测试 | 保持机械臂，控制手指 | `isaac-manus` | `mujoco-manus` |
 | PICO 全身＋双手 | G1 / SONIC | `isaac-sonic` **实验性** | `mujoco-sonic` |
 
-**支持范围：**Franka 两端共用设备和映射代码。新增 MuJoCo 路线使用 URDF 构建的练习工作台，并已做合成输入和原生物理检查；DexBench 任务资产与评分目前仍在 Isaac 端。G1 的 Isaac 端已实现模型导入、71 轴驱动、29 轴身体状态和 SONIC 接口；策略跨引擎稳定性与实机 PICO 尚待验证，不能据此认定全身遥操已达到 MuJoCo 的效果。详见 [验证记录](docs/validation.md)。
+**支持范围：**Franka 两端共用设备和映射代码。新增 MuJoCo 路线使用 URDF 构建的练习工作台，并已做合成输入和原生物理检查；DexBench 任务资产与评分目前仍在 Isaac 端。双臂 `isaac-pico-manus-bimanual` 由左右 PICO 手柄驱动两台 Franka、左右 MANUS 手套驱动对应 SHARPA；该链路已用合成双手数据测试，真实双手套连接仍需在硬件接好后现场确认。G1 的 Isaac 端已实现模型导入、71 轴驱动、29 轴身体状态和 SONIC 接口；策略跨引擎稳定性与实机 PICO 尚待验证，不能据此认定全身遥操已达到 MuJoCo 的效果。详见 [验证记录](docs/validation.md)。
 
 保留 `mujoco-pico` 的原 SONIC 多场景、相机和记录流程，以及 G1/H2 模型自检、SIMPLE 外部适配。`superdex-hands` 是 **SuperDex 独立物理引擎**，`pico-superdex-source` 是其输入发布端；它们不是 MuJoCo 的别名。
 
@@ -50,6 +51,24 @@ cd uni-teleop
 **只显示手：**选择 `isaac-pico-manus-sharpa-hand` 或 `mujoco-pico-manus-sharpa-hand`。
 PICO 控制自由手掌，MANUS 控制 22 个手指关节；保留桌面接触，不加载 Franka。
 [独立手启动与操作 →](docs/floating_hand.md)
+
+## Recording
+
+`--deferred-recording` 把遥操与示范采集分开：**空格**只开始/暂停遥操，
+**F6 / Record** 开始一条示范，**F7 / Stop / Save** 保存当前条且不暂停、不重置，
+**F8 / Save / Reset scene** 保存并重置，**F9 / Discard / Reset** 丢弃当前条并重置；
+空片段不落盘。
+
+每条示范保存 `trajectory.npz`、`trajectory.json`、`actions.jsonl` 和用于离线补渲染的
+`replay/`。之后用该次运行冻结的代码执行
+`python -m scripts.teleop.render_recording <episode>` 生成原相机 PNG，默认再编码 MP4。
+双臂任务追加 `--dual-wrist-cameras`：头显合成左手主视角、左腕、右手主视角、右腕四块画面，
+采集记录同时保存 `pico_inset_left` / `pico_inset_right`。
+
+没有踏板时可加 `--controller-clutch keyboard`：空格开始后直接跟随手柄，不必一直按住 Grip；
+暂停后继续会从当前手柄位置重新锚定。采集相机与轨迹格式见
+[示范采集与轨迹格式](docs/demonstration-recording.md)，按键与故障排查见
+[操作指南](docs/operation.md)。
 
 ## Hardware & views
 

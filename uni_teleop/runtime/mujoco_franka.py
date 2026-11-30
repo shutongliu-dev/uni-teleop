@@ -66,6 +66,7 @@ def run(args, *, receiver=None, source_kind='xr_sdk', mapper_factory=Retargeter,
             stack.callback(env.close)
             bindings = dict(v.split('=', 1) for v in args.bind) if args.bind else {'right': 'right'}
             mapper = mapper_factory(geometry, initial, bindings, mode=args.mode, scale=args.scale,
+                                    controller_clutch=args.controller_clutch,
                                     tracking_grace_s=.3, hands_recovery=True,
                                     control_point=args.control_point, lock_orientation=args.lock_orientation)
             mapper.set_active(active)

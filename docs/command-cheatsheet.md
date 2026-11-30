@@ -144,6 +144,8 @@ bash local/run-pico-video.sh --no-recording --no-operator-hide-arm
 
 当前默认 `--operator-inset wrist`：主视角下方只显示原来的腕部相机小窗，不创建或渲染桌面辅助相机。腕部视角仍跟随手的位置与姿态，不改变相机外参。头显对原图做自适应平面旋转：尽量将控制右对齐屏幕右、控制前对齐屏幕上；替代原固定顺时针 90° 显示。角度采用平滑与每秒 90° 的转速限制，投影方向互相矛盾时保持上一角度；初始无法判断时回退顺时针 90°。旋转保留完整图像并适配小窗，可能有留边和缩小。该方法只能近似对齐，不能消除透视或相机随手运动造成的物体反向运动。采集图像不做这项旋转。
 
+双臂任务使用 `--dual-wrist-cameras`：头显两目合并为四块同步画面，依次为左手主视角、左腕部、右手主视角、右腕部；采集记录同时保存 `pico_left`、`pico_right`、`pico_inset_left`、`pico_inset_right`。单臂任务不启用此参数，仍使用单腕部小窗。
+
 头显主视角与腕部小窗都隐藏机械臂、保留灵巧手，在 deferred／只测试模式下共用一次渲染更新。采集相机姿态和图像方向不变，离线图像仍显示完整机械臂。
 
 ```bash
@@ -181,6 +183,11 @@ bash local/run-pico-video.sh --family kitchen --task breakfast_serving
 # 厨房：果蔬分类装盘
 bash local/run-pico-video.sh --family kitchen --task produce_transfer
 
+# 厨房：果蔬分类装盘近端练习版（移除最远一行番茄和胡萝卜）
+./teleop run isaac-pico-manus --config local/host-v6.json -- \
+  --family kitchen --task produce_transfer --robot-profile l_mount \
+  --produce-near-practice --no-task-scoring
+
 # 书房：文具分类
 bash local/run-pico-video.sh --family study --task stationery_sorting
 
@@ -189,6 +196,9 @@ bash local/run-pico-video.sh --family mechanical_assembly --task parts_sorting
 ```
 
 上面的任务 ID 已在注册表中实现，不表示每个场景均通过当前头显／离线采集实测。现用 recipe 会保留工作台和任务物体、裁剪无关房间布景，继续使用无评分刚体练习和 deferred 采集。完整房间不是当前入口的默认行为。
+`--produce-near-practice` 是 produce_transfer 的运行时练习布局：停用最远的
+`tomato_0`、`carrot_0`，保留四件近端果蔬；它必须和 `--no-task-scoring` 一起使用，
+不会改变发布包，也不能作为六件正式任务的成功记录。
 
 查看已实现的任务（只读，不启动仿真）：
 
@@ -210,6 +220,7 @@ PYLIST
 | 握住 Grip | 移动机械臂；扳机控制手指开合 |
 | 踩一下踏板 | 切换暂停／继续；恢复时重新建立手柄参考 |
 | Save episode / Next 或 F8 | 保存当前片段终态，封存文件，重置场景并暂停 |
+| Discard / Reset 或 F9 | 丢弃当前片段，重置场景并暂停，不生成 episode |
 | Reset scene 或 R | 当前 deferred 模式下也会封存当前片段，不是丢弃 |
 | C | 暂停并请求重新建立视角参考 |
 | L | 切换手柄朝向锁定 |
