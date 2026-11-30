@@ -47,14 +47,14 @@ def optimizer_points(packet):
     return np.column_stack((xyz,quat))
 
 
-def kinematic_signature(path):
+def kinematic_signature(path, side='right'):
     """Ignore mesh/material paths; bind all fixed/active kinematics and limits."""
     records = []
     joints=ET.parse(path).findall('joint')
     children={}
     for joint in joints:
         children.setdefault(joint.find('parent').attrib['link'],[]).append(joint)
-    included=[];pending=['right_hand_C_MC']
+    included=[];pending=[side+'_hand_C_MC']
     while pending:
         branch=children.get(pending.pop(),[])
         included.extend(branch)
@@ -95,8 +95,11 @@ def candidate_targets(candidate, raw, model, *, now_ns):
 
 class SharpaOptimizerSource:
     """Latest-only JSONL input/output, preserving acquisition time through the solve."""
-    def __init__(self, glove, python, root, log):
+    def __init__(self, glove, python, root, log, *, side='right'):
         self.glove,self.python,self.root,self.log=glove,python,root,log
+        if side not in ('left', 'right'):
+            raise ValueError('Optimizer hand must be left or right')
+        self.side = side
         self.latest=self.metadata=self.error=None
         self.process=None
         self.stderr=None
@@ -110,7 +113,7 @@ class SharpaOptimizerSource:
         env['OPENBLAS_NUM_THREADS']=env['OMP_NUM_THREADS']='1'
         self.stderr=self.log.open('a')
         self.process=subprocess.Popen([str(self.python),'-B','-m','uni_teleop.mapping.manus.sharpa_process',
-            '--root',str(self.root)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+            '--root',str(self.root),'--side',self.side],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
             stderr=self.stderr,text=True,bufsize=1,env=env)
         self.reader=threading.Thread(target=self._read,daemon=True)
         self.writer=threading.Thread(target=self._feed,daemon=True)

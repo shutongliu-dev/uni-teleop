@@ -24,12 +24,52 @@ def pose_matrix(value):
     return result
 
 
+def view_alignment_rotation(camera_world, head_pose):
+    """Map headset right/up/back axes onto the displayed USD camera axes."""
+    return np.asarray(camera_world)[:3, :3] @ pose_matrix(head_pose)[:3, :3].T
+
+
+def relative_pose_target(human, human_zero, robot_zero, rotation, scale=1., *, rotate=True):
+    """Apply controller translation and spatial rotation in one shared basis."""
+    target = robot_zero.copy()
+    target[:3, 3] += scale * rotation @ (human[:3, 3]-human_zero[:3, 3])
+    if rotate:
+        target[:3, :3] = rotation @ human[:3, :3] @ human_zero[:3, :3].T @ rotation.T @ robot_zero[:3, :3]
+    return target
+
+
 def wrist_matrix(geometry):
     wrist = geometry['wrist']
     result = np.eye(4)
     result[:3, :3] = quaternion_matrix(wrist['quaternion_wxyz'])
     result[:3, 3] = wrist['position_m']
     return result
+
+
+def wrist_request(target):
+    return {'frame_id': 'world', 'position_m': target[:3, 3].tolist(),
+            'quaternion_wxyz': matrix_quaternion(target[:3, :3]).tolist()}
+
+
+def verified_wrist_step(model, reference, target, *, deadline_ns):
+    """Try a nearby pose with the normal IK tolerances after a failed full solve."""
+    if time.monotonic_ns() >= deadline_ns:
+        return None
+    current = wrist_matrix(model.public_geometry(reference))
+    translation = target[:3, 3] - current[:3, 3]
+    rotation = Rotation.from_matrix(target[:3, :3] @ current[:3, :3].T).as_rotvec()
+    fraction = 1. / max(1., np.linalg.norm(translation)/.01, np.linalg.norm(rotation)/.06)
+    if fraction == 1.:
+        return None  # The failed request was already within one step.
+    current[:3, 3] += fraction * translation
+    current[:3, :3] = Rotation.from_rotvec(fraction * rotation).as_matrix() @ current[:3, :3]
+    try:
+        solved, _ = model.solve(reference, wrist=wrist_request(current), deadline_ns=deadline_ns)
+    except (GeometryIKError, TimeoutError):
+        return None
+    if any(abs(solved[name]-reference[name]) > 1e-8 for name in model.arm.names):
+        return solved
+    return None
 
 
 def palm_basis(index, middle, little, wrist):
@@ -127,7 +167,13 @@ class Retargeter:
     confirmation; explicit stops cancel recovery. Grip release clears its anchor.
     """
     def __init__(self, geometry, initial, bindings, *, mode='hands', scale=1., rotation=XR_TO_WORLD, tracking_grace_s=0., hands_recovery=False,
-                 control_point='wrist', lock_orientation=False, arm_only=False):
+                 control_point='wrist', lock_orientation=False, arm_only=False, controller_clutch='grip'):
+        self.control_dt = .02
+        if controller_clutch not in ('grip', 'keyboard'):
+            raise ValueError('Controller clutch must be grip or keyboard')
+        self.controller_clutch = controller_clutch
+        if controller_clutch == 'keyboard':
+            self.input_hint = 'Space: start/pause following; no grip required. Pause before repositioning the controller.'
         self.models = geometry.sides if hasattr(geometry, 'sides') else {'right': geometry}
         if not bindings or not set(bindings) <= self.models.keys() or not set(bindings.values()) <= {'left', 'right'}:
             raise ValueError('Bind robot hand names to left/right PICO inputs')
@@ -214,6 +260,12 @@ class Retargeter:
         self.status = 'hand calibration cleared — open hand, then Start'
 
     def _tracking_lost(self, now_ns, *, allow_grace=True):
+        if (allow_grace and self.mode == 'controllers' and self.controller_clutch == 'keyboard'
+                and self.armed):
+            self.interrupted = True
+            self.anchors.clear()
+            self.status = 'input interrupted - holding until fresh tracking resumes'
+            return
         if (allow_grace and self.mode == 'hands' and self.hand_recovery
                 and (self.armed or self.recovery_pending) and self.last_tracked_ns is not None):
             self.hand_recovery.interrupt(self.last_tracked_ns)
@@ -228,7 +280,7 @@ class Retargeter:
             self.anchors.clear()
             self.status = 'tracking interrupted — holding; waiting to re-anchor'
             return
-        recover = self.mode == 'controllers' and (self.armed or self.grip_recovery is not None)
+        recover = self.mode == 'controllers' and self.controller_clutch == 'grip' and (self.armed or self.grip_recovery is not None)
         self.set_active(False)
         if recover:
             self.grip_recovery = 'release'
@@ -253,7 +305,10 @@ class Retargeter:
             self.status = 'PICO app not focused — press Start after returning'
             return False
         if self.stream is not None and self.stream != frame.stream:
-            self.recalibrate()
+            if self.mode == 'controllers' and self.controller_clutch == 'keyboard' and self.armed:
+                self.anchors.clear()
+            else:
+                self.recalibrate()
         self.stream = frame.stream
         missing = [side for side in self.bindings.values() if side not in frame.tracking[self.mode]]
         if missing:
@@ -275,7 +330,7 @@ class Retargeter:
                 return False
             self.set_active(True)
         if self.interrupted:
-            if now_ns-self.last_tracked_ns > self.tracking_grace_ns:
+            if (self.controller_clutch != 'keyboard' or self.mode != 'controllers') and now_ns-self.last_tracked_ns > self.tracking_grace_ns:
                 self._tracking_lost(now_ns, allow_grace=False)
                 return False
             self.interrupted = False
@@ -292,7 +347,7 @@ class Retargeter:
             self.status = 'paused — press Start'
             return False
         self.last_tracked_ns = frame.host_ns
-        if self.mode == 'controllers':
+        if self.mode == 'controllers' and self.controller_clutch == 'grip':
             for name, source in self.bindings.items():
                 if frame.tracking[self.mode][source]['grip'] < .5:
                     self.anchors.pop(name, None)
@@ -311,11 +366,12 @@ class Retargeter:
             return dict(self.acknowledged)
         deadline = time.monotonic_ns() + 80_000_000
         timed_out = False
+        following_wrist_step = False
         desired = dict(self.acknowledged)
         for name, source in self.bindings.items():
             model = self.models[name]
             sample = frame.tracking[self.mode][source]
-            if self.mode == 'controllers' and sample['grip'] < .5:
+            if self.mode == 'controllers' and self.controller_clutch == 'grip' and sample['grip'] < .5:
                 continue
             raw = sample['pose'] if self.mode == 'controllers' else sample[1]
             human = pose_matrix(raw)
@@ -337,21 +393,25 @@ class Retargeter:
                 continue
             human_zero, robot_zero, fingers = self.anchors[name]
             rotation = self.rotation
-            target = robot_zero.copy()
-            target[:3, 3] += self.scale * rotation @ (human[:3, 3]-human_zero[:3, 3])
-            if self.mode != 'controllers' or not self.lock_orientation:
-                target[:3, :3] = rotation @ human[:3, :3] @ human_zero[:3, :3].T @ rotation.T @ robot_zero[:3, :3]
+            target = relative_pose_target(human, human_zero, robot_zero, rotation, self.scale,
+                                          rotate=self.mode != 'controllers' or not self.lock_orientation)
             if self.mode == 'controllers' and self.control_point == 'pinch':
                 target[:3, 3] += (robot_zero[:3, :3] - target[:3, :3]) @ self.grasp_offsets[name]
-            wrist = {'frame_id': 'world', 'position_m': target[:3, 3].tolist(),
-                     'quaternion_wxyz': matrix_quaternion(target[:3, :3]).tolist()}
             try:
-                solved, _ = model.solve(q, wrist=wrist,
+                solved, _ = model.solve(q, wrist=wrist_request(target),
                     deadline_ns=min(deadline, time.monotonic_ns()+25_000_000))
-                desired.update({n: solved[n] for n in model.arm.names})
             except (GeometryIKError, TimeoutError) as error:
-                timed_out |= isinstance(error, TimeoutError)
-                self.diagnostics[name+'/wrist'] = str(error)
+                solved = None
+                if self.mode == 'controllers' and self.controller_clutch == 'keyboard' and self.control_point == 'wrist':
+                    solved = verified_wrist_step(model, q, target, deadline_ns=min(
+                        deadline, frame.host_ns+150_000_000, time.monotonic_ns()+8_000_000))
+                if solved is None:
+                    timed_out |= isinstance(error, TimeoutError)
+                    self.diagnostics[name+'/wrist'] = str(error)
+                else:
+                    following_wrist_step = True
+            if solved is not None:
+                desired.update({n: solved[n] for n in model.arm.names})
             if self.arm_only:
                 continue
             if self.mode == 'controllers':
@@ -369,9 +429,13 @@ class Retargeter:
         self.status = 'tracking' if not self.diagnostics else 'tracking; affected targets held'
         if timed_out:
             self.status = 'tracking; IK budget exhausted — affected targets held'
+            if self.mode == 'controllers' and self.controller_clutch == 'keyboard':
+                self.status = 'tracking; IK budget exhausted — wrist held; move back or pause/resume'
+        elif following_wrist_step:
+            self.status = 'tracking; following a verified short wrist step'
         if self.mode == 'controllers' and not self.anchors:
             self.status = 'ready — hold grip to move'
-        # Keep the native 20 ms period and original URDF limits. Never catch up a
+        # Use the configured simulation control period and original URDF limits. Never catch up a
         # slow render by skipping integration or applying a large joint jump.
         return {n: self.acknowledged[n] + float(np.clip(v-self.acknowledged[n],
-                    -self.velocity[n]*.02, self.velocity[n]*.02)) for n, v in desired.items()}
+                    -self.velocity[n]*self.control_dt, self.velocity[n]*self.control_dt)) for n, v in desired.items()}

@@ -361,7 +361,9 @@
     ],
     "runtime": "floating-hand",
     "entry": "floating-hand",
-    "args": ["--video"],
+    "args": [
+      "--video"
+    ],
     "status": "native-synthetic-tested"
   },
   "mujoco-pico-manus-sharpa-hand": {
@@ -381,5 +383,125 @@
     "entry": "floating-hand",
     "args": [],
     "status": "native-synthetic-tested"
+  },
+  "isaac-pico-controllers-pedal": {
+    "backend": "isaac",
+    "arm": "pico-controller",
+    "hand": "trigger",
+    "robot": "franka-sharpa",
+    "description": "PICO 手柄 + 脚踏离合 → Franka + SHARPA",
+    "components": [
+      "isaac",
+      "pico-native",
+      "pedal-toggle"
+    ],
+    "entry": "pico",
+    "args": [
+      "--mode",
+      "controllers"
+    ],
+    "status": "device-verification-required"
+  },
+  "isaac-pico-controllers-pedal-deferred": {
+    "backend": "isaac",
+    "arm": "pico-controller",
+    "hand": "trigger",
+    "robot": "franka-sharpa",
+    "description": "PICO + 踏板 → Franka + SHARPA；独立预览、刚体状态记录及离线补渲染",
+    "components": [
+      "isaac",
+      "pico-native",
+      "pedal-toggle"
+    ],
+    "entry": "pico",
+    "args": [
+      "--mode",
+      "controllers",
+      "--scale",
+      "1.0",
+      "--operator-view",
+      "rear",
+      "--operator-inset",
+      "wrist",
+      "--operator-hide-arm",
+      "--no-task-scoring",
+      "--physics-profile",
+      "cpu_rigid_v1",
+      "--physics-dt",
+      "0.004",
+      "--control-dt",
+      "0.04",
+      "--deferred-recording",
+      "--preview-scale",
+      "1.0",
+      "--video-fps",
+      "20"
+    ],
+    "status": "device-verification-required"
+  },
+  "isaac-pico-manus-native-pedal-deferred": {
+    "backend": "isaac",
+    "arm": "pico-controller",
+    "hand": "manus",
+    "robot": "franka-sharpa",
+    "description": "PICO 位移 + MANUS C++ SDK 标定手指 + 踏板；状态采集",
+    "components": [
+      "isaac",
+      "pico-native",
+      "manus-native",
+      "pedal-toggle"
+    ],
+    "entry": "pico",
+    "args": [
+      "--arm-source",
+      "pico",
+      "--mode",
+      "controllers",
+      "--scale",
+      "1.0",
+      "--operator-view",
+      "rear",
+      "--operator-inset",
+      "wrist",
+      "--operator-hide-arm",
+      "--no-task-scoring",
+      "--physics-profile",
+      "cpu_rigid_v1",
+      "--physics-dt",
+      "0.004",
+      "--control-dt",
+      "0.04",
+      "--deferred-recording",
+      "--preview-scale",
+      "1.0",
+      "--video-fps",
+      "20"
+    ],
+    "status": "device-verification-required"
+  },
+  "isaac-pico-manus-bimanual": {
+    "backend": "isaac",
+    "arm": "pico-controller",
+    "hand": "manus",
+    "robot": "dual-franka-sharpa",
+    "description": "左右 PICO + 左右 MANUS → 双 Franka / SHARPA；保留场景物理配置",
+    "components": [
+      "isaac",
+      "pico-native",
+      "manus",
+      "manus-left"
+    ],
+    "entry": "pico",
+    "args": [
+      "--arm-source",
+      "pico",
+      "--mode",
+      "controllers",
+      "--controller-clutch",
+      "keyboard",
+      "--dual-wrist-cameras"
+    ],
+    "status": "device-verification-required",
+    "scene_physics": true
   }
 }

@@ -15,6 +15,7 @@ from uni_teleop.mapping.manus.sharpa import optimizer_points, kinematic_signatur
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root',type=Path,required=True)
+    parser.add_argument('--side',choices=('left','right'),default='right')
     parser.add_argument('--replay',action='store_true',help='Offline old recordings; outputs explicitly non-executable')
     args=parser.parse_args()
     output=os.fdopen(os.dup(sys.stdout.fileno()),'w',buffering=1)
@@ -24,11 +25,11 @@ def main():
     sys.path.insert(0,str(root/'include'))
     from hand_retargeting_optimizer import init_hand_model, HandRetargetingOptimizer
     models=init_hand_model('WAVE')
-    names=list(models['right'].joint_names)
-    urdf=root/'urdf/right_sharpa_wave/right_sharpa_wave.urdf'
-    metadata=dict(protocol='sharpa_optimizer_ready_v1',side='right',joint_names=names,
+    names=list(models[args.side].joint_names)
+    urdf=root/f'urdf/{args.side}_sharpa_wave/{args.side}_sharpa_wave.urdf'
+    metadata=dict(protocol='sharpa_optimizer_ready_v1',side=args.side,joint_names=names,
         engine='official.HandRetargetingOptimizer',
-        kinematic_signature=kinematic_signature(urdf),urdf_sha256=hashlib.sha256(urdf.read_bytes()).hexdigest(),
+        kinematic_signature=kinematic_signature(urdf,args.side),urdf_sha256=hashlib.sha256(urdf.read_bytes()).hexdigest(),
         binaries_sha256={name:hashlib.sha256((root/'include'/name).read_bytes()).hexdigest()
                         for name in ('hand_retargeting_optimizer.so','hand_kinematic_casadi.so')})
     stopped=threading.Event()
@@ -44,7 +45,7 @@ def main():
                 state['latest']=json.loads(line)
         except (ValueError,OSError) as error:state['error']=str(error)
     threading.Thread(target=receive,daemon=True).start()
-    optimizer=HandRetargetingOptimizer(models['right'],'right')
+    optimizer=HandRetargetingOptimizer(models[args.side],args.side)
     previous=None;previous_points=None;last_identity=None
     output.write(json.dumps(metadata)+'\n')
     while not stopped.is_set():
@@ -53,7 +54,7 @@ def main():
         identity=(packet['stream_id'],packet['sequence']) if packet else None
         if packet is not None and identity!=last_identity:
             last_identity=identity
-            if packet['device']['hand']!='right':raise ValueError('Require right MANUS glove')
+            if packet['device']['hand']!=args.side:raise ValueError('MANUS glove side differs from optimizer')
             if args.replay or 0<=time.monotonic_ns()-packet['capture_time_ns']<=150_000_000:
                 try:
                     points=optimizer_points(packet)

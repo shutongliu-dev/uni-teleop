@@ -18,6 +18,24 @@ import time
 import uuid
 
 
+class PacketWriter:
+    """Reject malformed native samples without taking down the device stream."""
+    def __init__(self, output):
+        self.output = output
+        self.invalid_frames = 0
+
+    def write(self, packet):
+        try:
+            line = json.dumps(packet, allow_nan=False, separators=(',', ':'))
+        except ValueError:
+            self.invalid_frames += 1
+            if self.invalid_frames == 1 or self.invalid_frames % 100 == 0:
+                print(f'MANUS: dropped nonfinite sample; total={self.invalid_frames}', file=sys.stderr, flush=True)
+            return False
+        self.output.write(line+'\n')
+        return True
+
+
 def bind_parent(pid):
     """Release USB ownership even when Kit exits without Python cleanup (Linux)."""
     import ctypes
@@ -37,6 +55,7 @@ def main():
     parser.add_argument('--mode', choices=['local', 'remote', 'integrated'], default='local')
     parser.add_argument('--host', help='exact discovered host IP/name; required if discovery finds multiple hosts')
     parser.add_argument('--glove-id', type=int)
+    parser.add_argument('--additional-glove-id', type=int, action='append', default=[])
     parser.add_argument('--discover-devices', action='store_true', help='List connected gloves without selecting one or calibrating')
     parser.add_argument('--calibration-id')
     parser.add_argument('--tracker-id')
@@ -49,6 +68,9 @@ def main():
     if args.parent_pid is not None:bind_parent(args.parent_pid)
     if args.glove_id is not None and not 0 <= args.glove_id <= 4294967295:
         parser.error('--glove-id must be uint32')
+    selected_ids = {args.glove_id, *args.additional_glove_id}
+    if any(not 0 <= value <= 4294967295 for value in args.additional_glove_id):
+        parser.error('--additional-glove-id must be uint32')
     if args.queue_size < 1 or args.duration <= 0:
         parser.error('queue size and duration must be positive')
     if not (args.probe or args.discover_devices) and (args.glove_id is None or not args.calibration_id):
@@ -56,6 +78,7 @@ def main():
     sys.path.insert(0, str(args.sdk_python.resolve()))
     # Preserve clean JSONL channel even if native library prints to stdout.
     output = os.fdopen(os.dup(sys.stdout.fileno()), 'w', buffering=1)
+    packets = PacketWriter(output)
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     from manus_sdk import lib, ffi, ManusSDK
     from manus_sdk.generated._enums import (SDKReturnCode, AxisView, AxisPolarity, Side,
@@ -82,8 +105,8 @@ def main():
         clock_id = socket.gethostname()+'/'+boot_path.read_text().strip()+'/monotonic'
     stream_id = str(uuid.uuid4())
     out_queue = queue.Queue(args.queue_size)
-    state = {'sequence': 0, 'drops': 0, 'device': None, 'tracker': None,
-             'ergonomics': None, 'failure': None, 'sdk_version': None, 'core_version': None}
+    state = {'sequence': 0, 'drops': 0, 'devices': {}, 'tracker': None,
+             'ergonomics': {}, 'failure': None, 'sdk_version': None, 'core_version': None}
     lock = threading.Lock()
     connected = threading.Event()
     sdk = ManusSDK()
@@ -115,7 +138,7 @@ def main():
     def landscape(info):
         for i in range(info.gloveDevices.gloveCount):
             glove = info.gloveDevices.gloves[i]
-            if not args.discover_devices and int(glove.id) != args.glove_id:
+            if not args.discover_devices and int(glove.id) not in selected_ids:
                 continue
             if glove.side not in (Side.Left, Side.Right):
                 raise RuntimeError('glove side is unknown')
@@ -127,7 +150,7 @@ def main():
                 out_queue.put_nowait({'protocol': 'manus_device_discovery_v1', 'device': device})
                 continue
             with lock:
-                state['device'] = device
+                state['devices'][int(glove.id)] = device
     @callback
     def trackers(info):
         if args.tracker_id is None:
@@ -152,18 +175,18 @@ def main():
     def ergonomics(info):
         for i in range(info.dataCount):
             item = info.data[i]
-            if item.isUserID or int(item.id) != args.glove_id:
+            if item.isUserID or int(item.id) not in selected_ids:
                 continue
             data = {enum_name(ErgonomicsDataType, j): float(item.data[j]) for j in range(len(item.data))}
             with lock:
-                state['ergonomics'] = (time.monotonic_ns(), str(info.publishTime.time), data)
+                state['ergonomics'][int(item.id)] = (time.monotonic_ns(), str(info.publishTime.time), data)
     @callback
     def skeleton(info):
         now = time.monotonic_ns()
         for i in range(info.skeletonsCount):
             raw = ffi.new('RawSkeletonInfo*')
             check(lib.CoreSdk_GetRawSkeletonInfo(i, raw), 'get raw skeleton info')
-            if int(raw.gloveId) != args.glove_id:
+            if int(raw.gloveId) not in selected_ids:
                 continue
             if raw.nodesCount == 0 or raw.nodesCount > 256:
                 raise RuntimeError('invalid SDK skeleton size')
@@ -186,9 +209,10 @@ def main():
                     'pose': pose(node.transform.position, node.transform.rotation), 'valid': True})
             # Copy native memory in callbacks. Do not retain CFFI views after returning.
             with lock:
-                if state['device'] is None or state['sdk_version'] is None:
+                device_info = state['devices'].get(int(raw.gloveId))
+                if device_info is None or state['sdk_version'] is None:
                     continue
-                device = dict(state['device'], sdk_version=state['sdk_version'], core_version=state['core_version'])
+                device = dict(device_info, sdk_version=state['sdk_version'], core_version=state['core_version'])
                 sequence = state['sequence']
                 state['sequence'] += 1
                 topology = [(n['node_id'], n['parent_id'], n['semantic']) for n in copied]
@@ -200,7 +224,7 @@ def main():
                     'position_unit': 'm', 'node_space': 'world', 'glove_tracking_valid': True,
                     'nodes': copied, 'ergonomics_degrees': {}, 'tracker': state['tracker'],
                     'sdk_queue_drops_total': state['drops']}
-                ergo = state['ergonomics']
+                ergo = state['ergonomics'].get(int(raw.gloveId))
                 if ergo is not None and 0 <= now-ergo[0] <= 30_000_000:
                     packet.update(ergonomics_degrees=ergo[2], ergonomics_capture_time_ns=ergo[0],
                                   ergonomics_source_timestamp=ergo[1])
@@ -261,8 +285,8 @@ def main():
                 packet = out_queue.get(timeout=.1)
             except queue.Empty:
                 continue
-            output.write(json.dumps(packet, allow_nan=False, separators=(',', ':'))+'\n')
-            emitted += 1
+            if packets.write(packet):
+                emitted += 1
         if emitted == 0:
             raise RuntimeError('no glove packets received; check selected glove and SDK entitlement')
     finally:
@@ -275,7 +299,7 @@ def main():
                 tail = out_queue.get_nowait()
             except queue.Empty:
                 break
-            output.write(json.dumps(tail, allow_nan=False, separators=(',', ':'))+'\n')
+            packets.write(tail)
         with lock:
             print(json.dumps({'sdk_queue_drops_total': state['drops'], 'stream_id': stream_id}), file=sys.stderr)
 

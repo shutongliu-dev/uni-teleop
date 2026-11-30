@@ -140,3 +140,20 @@ MANUS / SHARPA 读取使用者已经获准取得的目录，不镜像专有 SDK 
 - 从官方提交下载 PICO 头文件、LICENSE 和 23,835,456 字节 C SDK，三个 SHA-256 均符合清单；
   `--probe` 成功加载 ABI，DeviceState 为 16,384 字节，没有调用 SDK 初始化或连接设备。
 - 未重新安装 Isaac、MuJoCo 或 SHARPA 环境，未执行原生任务或实机遥操。
+
+## 键盘离合、示范采集与双臂 PICO+MANUS · 2026-11-30
+
+本次加入 PICO 键盘离合（`--controller-clutch keyboard`）、F6/F7/F8/F9 示范边界、
+轨迹与视频导出、双臂 MANUS（`isaac-pico-manus-bimanual`）、双腕相机
+（`--dual-wrist-cameras`）以及 `--produce-near-practice` 运行时练习布局。
+
+| 检查 | 结果 | 证明范围 |
+|---|---|---|
+| 定向单元测试 | `tests/`（不含 `tests/native`）79 项通过；双臂 MANUS 5 项通过 | 离合状态机、F6–F9 采集/保存/丢弃、轨迹导出、视频导出、双腕合成、双臂独立时钟与故障隔离 |
+| 双臂几何 | 使用 `dual_fr3_sharpa_w01` 左右 SHARPA 几何（需设置 `DEXBENCH_DATA`） | 左右手指映射与独立 SHARPA 优化器分流；不经过 SDK 或物理引擎 |
+| 运行入口 | `isaac-pico-manus-bimanual` recipe 与 `manus-left` 组件通过 CLI 构建检查 | 命令组装与环境隔离，不是实机 |
+| 练习布局 | `--produce-near-practice` 只停用 `tomato_0` / `carrot_0`，必须配合 `--no-task-scoring`，不改发布包 | 运行时行为；不能作为六件正式任务的成功记录 |
+
+未验证：真实左右 MANUS 手套同时连接、实体 PICO 双手柄、头显四画面实际显示，
+以及 F6–F9 在长时间真实采集中的稳定性。`tests/native` 需要 MuJoCo Python，
+本次测试环境未安装，未执行。

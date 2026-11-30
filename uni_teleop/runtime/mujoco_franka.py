@@ -11,6 +11,18 @@ from uni_teleop.mapping.franka.retarget import Retargeter
 
 
 def run(args, *, receiver=None, source_kind='xr_sdk', mapper_factory=Retargeter, feedback=None):
+    if getattr(args, 'operator_hide_arm', False):
+        raise ValueError('--operator-hide-arm is supported only by Isaac')
+    if getattr(args, 'no_recording', False):
+        raise ValueError('--no-recording is currently supported by the Isaac teleop runtime only')
+    if getattr(args, 'deferred_recording', False) or getattr(args, 'preview_scale', 1.) != 1.:
+        raise ValueError('Deferred recording and scaled preview require Isaac')
+    if getattr(args, 'physics_dt', None) is not None or getattr(args, 'control_dt', None) is not None:
+        raise ValueError('Custom timing is currently supported only by Isaac PICO')
+    if getattr(args, 'pedal_device', None):
+        raise ValueError('Pedal control is currently supported only by Isaac PICO controllers')
+    if getattr(args, 'operator_view', 'scene') != 'scene' or getattr(args, 'operator_inset', 'none') != 'none':
+        raise ValueError('--operator-view rear is currently supported only by Isaac')
     from bench.control.factory import public_robot_geometry, robot_configuration
     from scenes.teleop_sandbox import inputs
     from uni_teleop.backends.mujoco.franka import FrankaWorkbench
@@ -54,6 +66,7 @@ def run(args, *, receiver=None, source_kind='xr_sdk', mapper_factory=Retargeter,
             stack.callback(env.close)
             bindings = dict(v.split('=', 1) for v in args.bind) if args.bind else {'right': 'right'}
             mapper = mapper_factory(geometry, initial, bindings, mode=args.mode, scale=args.scale,
+                                    controller_clutch=args.controller_clutch,
                                     tracking_grace_s=.3, hands_recovery=True,
                                     control_point=args.control_point, lock_orientation=args.lock_orientation)
             mapper.set_active(active)
